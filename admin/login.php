@@ -20,6 +20,7 @@ if (isset($_GET['reset'])) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireCsrf(); // CSRF 验证
     $username = trim($_POST['username'] ?? '');
     $password = $_POST['password'] ?? '';
 
@@ -39,7 +40,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit;
             }
         }
-        $error = '用户名/邮箱或密码错误';
+        if (!checkLoginRateLimit($username)) {
+            $error = '登录尝试次数过多，请 15 分钟后重试';
+        } else {
+            $error = '用户名/邮箱或密码错误';
+        }
     }
 }
 ?>
@@ -86,6 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <?php if ($error): ?><div class="error"><?= htmlspecialchars($error) ?></div><?php endif; ?>
         <?php if ($success): ?><div class="success"><?= htmlspecialchars($success) ?></div><?php endif; ?>
         <form method="POST">
+            <?= csrfField() ?>
             <div class="form-group">
                 <label>用户名或邮箱</label>
                 <input type="text" name="username" class="form-control" placeholder="输入用户名或邮箱" required autofocus>

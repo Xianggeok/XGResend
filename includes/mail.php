@@ -20,9 +20,15 @@ function isVerifyMailConfigured() {
 
 /**
  * 通过 Resend API 发送邮件
+ * @param string|array $to 收件人
+ * @param string $subject 主题
+ * @param string $html HTML内容
+ * @param string|null $apiKey API Key
+ * @param string|null $from 发件人
+ * @param array $options 附加选项：cc, bcc, attachments
  * @return array ['success' => bool, 'message_id' => string|null, 'error' => string|null, 'detail' => string|null]
  */
-function sendEmail($to, $subject, $html, $apiKey = null, $from = null) {
+function sendEmail($to, $subject, $html, $apiKey = null, $from = null, $options = []) {
     // 参数优先于系统配置
     if (empty($apiKey)) {
         $cfg = getMailConfig();
@@ -48,6 +54,21 @@ function sendEmail($to, $subject, $html, $apiKey = null, $from = null) {
         'subject' => $subject,
         'html'    => $html,
     ];
+
+    // CC/BCC 支持
+    if (!empty($options['cc'])) {
+        $cc = is_array($options['cc']) ? $options['cc'] : array_filter(array_map('trim', explode(',', $options['cc'])));
+        if (!empty($cc)) $data['cc'] = $cc;
+    }
+    if (!empty($options['bcc'])) {
+        $bcc = is_array($options['bcc']) ? $options['bcc'] : array_filter(array_map('trim', explode(',', $options['bcc'])));
+        if (!empty($bcc)) $data['bcc'] = $bcc;
+    }
+
+    // 附件支持（Resend API 格式：[{filename, content(base64)}]）
+    if (!empty($options['attachments']) && is_array($options['attachments'])) {
+        $data['attachments'] = $options['attachments'];
+    }
 
     $options = [
         'http' => [
@@ -76,11 +97,7 @@ function sendEmail($to, $subject, $html, $apiKey = null, $from = null) {
         }
     }
 
-    // 调试日志（临时，问题解决后删除）
-    $debugFile = __DIR__ . '/../data/mail_debug.log';
-    $debugEntry = date('Y-m-d H:i:s') . " | to=" . json_encode($to) . " | from=$from | subject=$subject | key=" . substr($apiKey, 0, 10) . '...' . substr($apiKey, -4) . " | http=$httpCode | resp=" . substr($response ?? 'null', 0, 300) . "\n";
-    @file_put_contents($debugFile, $debugEntry, FILE_APPEND);
-
+    // 日志记录（不含敏感信息）
     // 网络层失败
     if ($response === false) {
         $error = error_get_last();
@@ -142,6 +159,36 @@ function sendEmail($to, $subject, $html, $apiKey = null, $from = null) {
     }
 
     return ['success' => false, 'message_id' => null, 'error' => $errorMsg, 'detail' => $detail];
+}
+
+/**
+ * 发送邮件并自动重试（指数退避）
+ * @param int $maxRetries 最大重试次数
+ * @return array 同 sendEmail，额外包含 retry_count
+ */
+function sendEmailWithRetry($to, $subject, $html, $apiKey = null, $from = null, $options = [], $maxRetries = 3) {
+    $retryDelays = [2, 4, 8]; // 指数退避间隔（秒）
+    $lastResult = null;
+    $retryCount = 0;
+
+    for ($attempt = 0; $attempt <= $maxRetries; $attempt++) {
+        $lastResult = sendEmail($to, $subject, $html, $apiKey, $from, $options);
+
+        if ($lastResult['success']) {
+            $lastResult['retry_count'] = $retryCount;
+            return $lastResult;
+        }
+
+        // 如果还有重试机会
+        if ($attempt < $maxRetries) {
+            $delay = $retryDelays[$attempt] ?? 8;
+            sleep($delay);
+            $retryCount++;
+        }
+    }
+
+    $lastResult['retry_count'] = $retryCount;
+    return $lastResult;
 }
 
 function generateVerifyCode($length = 6) {

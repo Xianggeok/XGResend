@@ -11,7 +11,58 @@
 
 require_once __DIR__ . '/db.php';
 
-session_start();
+// 安全 Session 配置
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// ==================== CSRF Token ====================
+
+function generateCsrfToken() {
+    if (empty($_SESSION['_csrf_token'])) {
+        $_SESSION['_csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['_csrf_token'];
+}
+
+function csrfField() {
+    return '<input type="hidden" name="_csrf_token" value="' . htmlspecialchars(generateCsrfToken()) . '">';
+}
+
+function verifyCsrfToken() {
+    $token = $_POST['_csrf_token'] ?? '';
+    if (empty($token) || empty($_SESSION['_csrf_token'])) return false;
+    return hash_equals($_SESSION['_csrf_token'], $token);
+}
+
+function requireCsrf() {
+    if (!verifyCsrfToken()) {
+        http_response_code(403);
+        echo '<h1>403 CSRF 验证失败</h1><p>请刷新页面重试</p>';
+        exit;
+    }
+}
+
+// ==================== 登录限速 ====================
+
+function checkLoginRateLimit($identifier) {
+    $db = getDB();
+    if (!$db) return true;
+    // 检查最近 15 分钟内的失败次数
+    $stmt = $db->prepare("SELECT COUNT(*) FROM login_attempts WHERE identifier = ? AND attempted_at > datetime('now', '-15 minutes') AND success = 0");
+    $stmt->execute([$identifier]);
+    $count = $stmt->fetchColumn();
+    return $count < 5; // 15 分钟内最多 5 次失败
+}
+
+function recordLoginAttempt($identifier, $success) {
+    $db = getDB();
+    if (!$db) return;
+    $db->prepare('INSERT INTO login_attempts (identifier, success, attempted_at) VALUES (?, ?, CURRENT_TIMESTAMP)')
+       ->execute([$identifier, $success ? 1 : 0]);
+    // 清理旧记录（保留 24 小时）
+    $db->prepare("DELETE FROM login_attempts WHERE attempted_at < datetime('now', '-24 hours')")->execute();
+}
 
 // ==================== 认证函数 ====================
 
@@ -26,9 +77,10 @@ function requireLogin() {
         header('Location: /setup.php');
         exit;
     }
-    $stmt = $db->prepare('SELECT id FROM admins WHERE id = ?');
+    $stmt = $db->prepare('SELECT id, enabled FROM admins WHERE id = ?');
     $stmt->execute([$_SESSION['admin_id']]);
-    if (!$stmt->fetch()) {
+    $user = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$user || !$user['enabled']) {
         session_destroy();
         header('Location: /admin/login.php');
         exit;
@@ -72,23 +124,54 @@ function login($username, $password) {
     $db = getDB();
     if (!$db) return false;
 
-    $stmt = $db->prepare('SELECT id, username, password FROM admins WHERE username = ?');
+    // 登录限速
+    if (!checkLoginRateLimit($username)) {
+        return false;
+    }
+
+    $stmt = $db->prepare('SELECT id, username, password, enabled FROM admins WHERE username = ?');
     $stmt->execute([$username]);
     $admin = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    if ($admin && password_verify($password, $admin['password'])) {
+    if ($admin && $admin['enabled'] && password_verify($password, $admin['password'])) {
         $_SESSION['admin_id'] = $admin['id'];
         $_SESSION['admin_username'] = $admin['username'];
 
-        // 将密码临时存入 session，用于解密 API Key（登出时清除）
+        // 临时保存密码用于解密 API Key，登录完成后应尽快清除
         $_SESSION['_login_password'] = $password;
+        $_SESSION['_login_password_time'] = time();
 
         // 更新最后登录时间
         $update = $db->prepare('UPDATE admins SET last_login = CURRENT_TIMESTAMP WHERE id = ?');
         $update->execute([$admin['id']]);
+
+        recordLoginAttempt($username, true);
         return true;
     }
+
+    recordLoginAttempt($username, false);
     return false;
+}
+
+/**
+ * 获取临时保存的登录密码（用于解密 API Key）
+ * 密码在 session 中最多保留 10 分钟，超时需重新登录
+ */
+function getLoginPassword() {
+    if (!isset($_SESSION['_login_password'])) return null;
+    // 超时检查：10 分钟后自动清除
+    if (isset($_SESSION['_login_password_time']) && (time() - $_SESSION['_login_password_time']) > 600) {
+        unset($_SESSION['_login_password'], $_SESSION['_login_password_time']);
+        return null;
+    }
+    return $_SESSION['_login_password'];
+}
+
+/**
+ * 在解密完成后尽快清除 session 中的密码
+ */
+function clearLoginPassword() {
+    unset($_SESSION['_login_password'], $_SESSION['_login_password_time']);
 }
 
 function logout() {
@@ -208,10 +291,9 @@ function getUserApiKey($userId) {
         return $_SESSION['_decrypted_api_key'];
     }
 
-    // session 中没有密码则无法解密
-    if (!isset($_SESSION['_login_password'])) {
-        return false;
-    }
+    // 获取临时密码
+    $password = getLoginPassword();
+    if (!$password) return false;
 
     $db = getDB();
     if (!$db) return false;
@@ -221,7 +303,7 @@ function getUserApiKey($userId) {
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row) return false;
 
-    $apiKey = decryptApiKey($row['encrypted_key'], $row['key_salt'], $row['key_iv'], $_SESSION['_login_password']);
+    $apiKey = decryptApiKey($row['encrypted_key'], $row['key_salt'], $row['key_iv'], $password);
     if ($apiKey === false) return false;
 
     // 缓存到 session，避免重复解密
@@ -279,6 +361,28 @@ function reEncryptApiKey($userId, $oldPassword, $newPassword) {
     // 更新 session 缓存
     $_SESSION['_decrypted_api_key'] = $apiKey;
     $_SESSION['_login_password'] = $newPassword;
+    $_SESSION['_login_password_time'] = time();
 
     return true;
+}
+
+// ==================== 辅助函数 ====================
+
+/**
+ * 生成随机密码（用于管理员重置用户密码）
+ */
+function generateRandomPassword($length = 12) {
+    $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    $pwd = '';
+    for ($i = 0; $i < $length; $i++) {
+        $pwd .= $chars[random_int(0, strlen($chars) - 1)];
+    }
+    return $pwd;
+}
+
+/**
+ * 转义 LIKE 通配符
+ */
+function escapeLike($str) {
+    return addcslashes($str, '%_');
 }

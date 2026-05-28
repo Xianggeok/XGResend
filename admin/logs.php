@@ -38,9 +38,10 @@ if ($filterStatus !== '' && in_array($filterStatus, ['success', 'failed', 'pendi
 }
 if ($search !== '') {
     $where[] = '(l.subject LIKE ? OR l.to_email LIKE ? OR l.content LIKE ?)';
-    $params[] = "%$search%";
-    $params[] = "%$search%";
-    $params[] = "%$search%";
+    $escapedSearch = escapeLike($search);
+    $params[] = "%$escapedSearch%";
+    $params[] = "%$escapedSearch%";
+    $params[] = "%$escapedSearch%";
 }
 $whereSql = implode(' AND ', $where);
 
@@ -129,6 +130,7 @@ $users = $db->query('SELECT id, username FROM admins ORDER BY username')->fetchA
             <a href="/admin/settings.php">设置</a>
             <a href="/admin/review.php">审核</a>
             <a href="/admin/logs.php" class="active">记录</a>
+            <a href="/scheduled.php">定时</a>
             <a href="/" target="_blank">前台</a>
         </div>
         <div class="nav-right">
@@ -176,15 +178,25 @@ $users = $db->query('SELECT id, username FROM admins ORDER BY username')->fetchA
             <div class="panel">
                 <table>
                     <thead>
-                        <tr><th>时间</th><th>发送者</th><th>收件人</th><th>主题</th><th>状态</th><th>内容</th></tr>
+                        <tr><th>时间</th><th>发送者</th><th>收件人</th><th>抄送/密送</th><th>主题</th><th>附件</th><th>重试</th><th>状态</th><th>内容</th></tr>
                     </thead>
                     <tbody>
                         <?php foreach ($logs as $i => $log): ?>
                         <tr>
                             <td style="white-space:nowrap;font-size:0.8rem;"><?= htmlspecialchars($log['created_at']) ?></td>
                             <td><?= $log['username'] ? htmlspecialchars($log['username']) : '<em style="color:#94a3b8">匿名</em>' ?></td>
-                            <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;"><?= htmlspecialchars($log['to_email']) ?></td>
+                            <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;word-break:break-all;"><?= htmlspecialchars($log['to_email']) ?></td>
+                            <td style="font-size:0.8rem;max-width:100px;">
+                                <?php
+                                $ccBcc = [];
+                                if (!empty($log['cc'])) $ccBcc[] = 'CC:' . htmlspecialchars($log['cc']);
+                                if (!empty($log['bcc'])) $ccBcc[] = 'BCC:' . htmlspecialchars($log['bcc']);
+                                echo $ccBcc ? implode('<br>', $ccBcc) : '<span style="color:#cbd5e1;">-</span>';
+                                ?>
+                            </td>
                             <td><?= htmlspecialchars(mb_strimwidth($log['subject'], 0, 25, '...')) ?></td>
+                            <td style="text-align:center;"><?= $log['attachment_count'] > 0 ? '📎' . $log['attachment_count'] : '<span style="color:#cbd5e1;">-</span>' ?></td>
+                            <td style="text-align:center;"><?= $log['retry_count'] > 0 ? '<span style="color:#f59e0b;">×' . $log['retry_count'] . '</span>' : '<span style="color:#cbd5e1;">-</span>' ?></td>
                             <td>
                                 <?php
                                 $flagStatus = $log['flag_status'] ?? '';

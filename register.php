@@ -53,6 +53,7 @@ if ($step === 2) {
     $messageType = '';
 
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        requireCsrf(); // CSRF 验证
         $username = trim($_POST['username'] ?? '');
         $password = $_POST['password'] ?? '';
         $password2 = $_POST['password2'] ?? '';
@@ -135,6 +136,7 @@ if ($step === 2) {
             <?php if ($message): ?><div class="<?= $messageType ?>"><?= htmlspecialchars($message) ?></div><?php endif; ?>
 
             <form method="POST">
+                <?= csrfField() ?>
                 <div class="form-group">
                     <label>👤 用户名</label>
                     <input type="text" name="username" class="form-control" placeholder="至少 3 个字符" required minlength="3" autofocus value="<?= htmlspecialchars($username ?? '') ?>">

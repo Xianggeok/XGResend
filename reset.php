@@ -56,6 +56,7 @@ if ($step === 3) {
     }
 
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        requireCsrf(); // CSRF 验证
         $newPwd = $_POST['new_password'] ?? '';
         $newPwd2 = $_POST['new_password2'] ?? '';
 
@@ -124,6 +125,7 @@ if ($step === 3) {
             <!-- 第一步：输入邮箱 -->
             <?php if (!empty($error)): ?><div class="error"><?= htmlspecialchars($error) ?></div><?php endif; ?>
             <form method="POST" id="emailForm">
+            <?= csrfField() ?>
                 <div class="form-group">
                     <label>注册邮箱</label>
                     <input type="email" name="email" id="resetEmail" class="form-control" placeholder="输入注册时的邮箱" required autofocus>
@@ -211,6 +213,7 @@ if ($step === 3) {
             <?php if (!empty($error)): ?><div class="error"><?= htmlspecialchars($error) ?></div><?php endif; ?>
             <p style="color:#64748b;font-size:0.9rem;margin-bottom:20px;">为 <strong><?= htmlspecialchars($verifiedEmail) ?></strong> 设置新密码</p>
             <form method="POST">
+                <?= csrfField() ?>
                 <div class="form-group">
                     <label>新密码</label>
                     <input type="password" name="new_password" class="form-control" placeholder="至少 6 个字符" required minlength="6" autofocus>

@@ -76,6 +76,17 @@ if ($action === 'verify') {
         exit;
     }
 
+    // 验证码错误次数限制（每个邮箱 10 分钟内最多 10 次错误）
+    $db = getDB();
+    if ($db) {
+        $attemptStmt = $db->prepare("SELECT COUNT(*) FROM verification_codes WHERE email = ? AND used = 1 AND created_at > datetime('now', '-10 minutes')");
+        $attemptStmt->execute([$email]);
+        if ($attemptStmt->fetchColumn() >= 10) {
+            echo json_encode(['ok' => false, 'msg' => '验证码尝试次数过多，请 10 分钟后重新获取']);
+            exit;
+        }
+    }
+
     if (verifyCode($email, $code)) {
         $_SESSION['verified_email'] = $email;
         $_SESSION['verified_at'] = time();

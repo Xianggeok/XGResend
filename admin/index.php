@@ -129,6 +129,7 @@ if ($isAdmin) {
             <a href="/admin/settings.php">设置</a>
             <a href="/admin/review.php">审核</a>
             <a href="/admin/logs.php">记录</a>
+            <a href="/scheduled.php">定时</a>
             <a href="/" target="_blank">前台</a>
         </div>
         <div class="nav-right">
@@ -153,6 +154,7 @@ if ($isAdmin) {
 
         <div class="quick-actions">
             <a href="/" class="quick-btn">✉️ 发送邮件</a>
+            <a href="/admin/settings.php" class="quick-btn">⚙️ 系统设置</a>
             <a href="/admin/settings.php#api-key" class="quick-btn">🔑 API Key 管理</a>
             <?php if ($isAdmin): ?>
                 <a href="/admin/settings.php#users" class="quick-btn">👥 用户管理</a>

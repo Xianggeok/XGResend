@@ -20,6 +20,7 @@ $message = '';
 $messageType = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin()) {
+    requireCsrf();
     $action = $_POST['action'] ?? '';
 
     if ($action === 'footer') {
@@ -27,12 +28,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin()) {
         $success = '底部显示已保存';
     }
 
-    // ===== 个人设置 =====
     if ($action === 'api_save') {
         $apiKey = trim($_POST['api_key'] ?? '');
-        // 防止 password 类型字段的掩码值被保存
         if (!empty($apiKey) && preg_match('/^[·•.]+$/', $apiKey)) {
-            $apiKey = ''; // 掩码值，忽略
+            $apiKey = '';
         }
         if (empty($apiKey)) {
             $message = '请输入 API Key'; $messageType = 'error';
@@ -74,12 +73,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin()) {
                 $hash = password_hash($newPwd, PASSWORD_DEFAULT);
                 $db->prepare('UPDATE admins SET password = ? WHERE id = ?')->execute([$hash, $userId]);
                 $_SESSION['_login_password'] = $newPwd;
+                $_SESSION['_login_password_time'] = time();
                 $message = '密码已修改' . ($hasKey ? '，API Key 已重新加密' : ''); $messageType = 'success';
             }
         }
     }
-
-    // ===== 管理员：站点设置 =====
     elseif ($action === 'site' && $isAdmin) {
         $newName = trim($_POST['site_name'] ?? '');
         if (!empty($newName)) {
@@ -88,37 +86,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin()) {
             $message = '站点名称已更新'; $messageType = 'success';
         }
     }
-
-    // ===== 管理员：验证码邮件配置 =====
+    elseif ($action === 'footer' && $isAdmin) {
+        setSetting('footer_html', $_POST['footer_html'] ?? '');
+        $message = '页脚内容已保存'; $messageType = 'success';
+    }
     elseif ($action === 'verify_mail' && $isAdmin) {
         $vk = trim($_POST['verify_api_key'] ?? '');
         $ve = trim($_POST['verify_from_email'] ?? '');
         $vn = trim($_POST['verify_from_name'] ?? '');
         $ven = isset($_POST['verify_enabled']) ? '1' : '0';
-
         setSetting('verify_api_key', $vk);
         setSetting('verify_from_email', $ve);
         setSetting('verify_from_name', $vn);
         setSetting('verify_enabled', $ven);
-
         $message = '验证码邮件配置已保存'; $messageType = 'success';
     }
-
-    // ===== 管理员：违禁词配置 =====
     elseif ($action === 'banned_words' && $isAdmin) {
         $words = trim($_POST['banned_words'] ?? '');
         setSetting('banned_words', $words);
         $count = count(getBannedWords());
         $message = '违禁词已保存（共 ' . $count . ' 个）'; $messageType = 'success';
     }
-
-    // ===== 管理员：添加用户 =====
+    elseif ($action === 'cron_settings' && $isAdmin) {
+        $token = trim($_POST['cron_token'] ?? '');
+        setSetting('cron_token', $token);
+        $message = $token ? 'Cron Token 已保存' : 'Cron Token 已清空（仅 CLI 可调用）';
+        $messageType = 'success';
+    }
     elseif ($action === 'add_user' && $isAdmin) {
         $newUser = trim($_POST['new_username'] ?? '');
         $newEmail = trim($_POST['new_email'] ?? '');
         $newPwd = $_POST['new_password'] ?? '';
         $newRole = $_POST['new_role'] ?? 'user';
-
         if (empty($newUser) || empty($newPwd)) {
             $message = '用户名和密码不能为空'; $messageType = 'error';
         } elseif (strlen($newUser) < 3) {
@@ -139,8 +138,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin()) {
             }
         }
     }
-
-    // ===== 管理员：切换用户状态 =====
     elseif ($action === 'toggle_user' && $isAdmin) {
         $uid = (int)($_POST['uid'] ?? 0);
         if ($uid && $uid !== $userId) {
@@ -148,8 +145,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin()) {
             $message = '用户状态已更新'; $messageType = 'success';
         }
     }
-
-    // ===== 管理员：删除用户 =====
     elseif ($action === 'delete_user' && $isAdmin) {
         $uid = (int)($_POST['uid'] ?? 0);
         if ($uid && $uid !== $userId) {
@@ -157,8 +152,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin()) {
             $message = '用户已删除'; $messageType = 'success';
         }
     }
-
-    // ===== 管理员：修改用户密码 =====
     elseif ($action === 'reset_user_pwd' && $isAdmin) {
         $uid = (int)($_POST['uid'] ?? 0);
         $newPwd = $_POST['reset_password'] ?? '';
@@ -172,7 +165,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin()) {
     }
 }
 
-// 重新读取
 $hasKey = hasUserApiKey($userId);
 $allUsers = $isAdmin ? getAllUsers() : [];
 $verifyCfg = $isAdmin ? getMailConfig() : [];
@@ -206,7 +198,7 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
         .form-group { margin-bottom: 16px; }
         .form-group label { display: block; font-weight: 600; font-size: 0.9rem; color: #334155; margin-bottom: 6px; }
         .form-group .hint { font-size: 0.8rem; color: #94a3b8; margin-top: 4px; }
-        .form-control { width: 100%; padding: 11px 14px; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 0.95rem; outline: none; transition: all 0.2s; }
+        .form-control { width: 100%; padding: 11px 14px; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 0.95rem; outline: none; transition: all 0.2s; background: white; }
         .form-control:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,0.15); }
         select.form-control { appearance: auto; }
         .btn { padding: 10px 24px; background: linear-gradient(135deg, #3b82f6, #8b5cf6); color: white; border: none; border-radius: 10px; font-size: 0.9rem; font-weight: 600; cursor: pointer; transition: all 0.2s; }
@@ -214,6 +206,7 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
         .btn-danger { background: linear-gradient(135deg, #ef4444, #dc2626); }
         .btn-sm { padding: 6px 14px; font-size: 0.8rem; border-radius: 8px; }
         .btn-outline { background: white; color: #3b82f6; border: 2px solid #3b82f6; }
+        .btn-outline:hover { background: #eff6ff; }
         .btn-group { display: flex; gap: 10px; flex-wrap: wrap; }
         .badge { padding: 3px 10px; border-radius: 20px; font-size: 0.75rem; font-weight: 600; }
         .badge.admin { background: #fef3c7; color: #d97706; }
@@ -231,8 +224,28 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
         .inline-form { display: inline; }
         .checkbox-label { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; cursor: pointer; }
         .checkbox-label input { width: 18px; height: 18px; }
-        .input-row { display: flex; gap: 10px; align-items: end; }
-        .input-row .form-group { flex: 1; margin-bottom: 0; }
+
+        /* 用户管理表单对齐 */
+        .add-user-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+        .add-user-grid .form-group { margin-bottom: 0; }
+        .add-user-actions {
+            display: grid;
+            grid-template-columns: 1fr 1fr auto;
+            gap: 12px;
+            align-items: end;
+        }
+        .add-user-actions .form-group { margin-bottom: 0; }
+
+        /* 目录导航 */
+        .toc { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+        .toc a { padding: 6px 14px; background: white; border: 1px solid #e2e8f0; border-radius: 20px; font-size: 0.82rem; color: #64748b; text-decoration: none; transition: all 0.15s; }
+        .toc a:hover { border-color: #3b82f6; color: #3b82f6; background: #eff6ff; }
+
         @media (max-width: 600px) {
             .navbar { padding: 0 12px; height: 48px; }
             .nav-links { display: none; }
@@ -243,12 +256,15 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
             .panel h3 { font-size: 0.95rem; }
             .form-control { padding: 10px 12px; font-size: 0.9rem; }
             .btn { padding: 10px 18px; font-size: 0.85rem; }
-            .input-row { flex-direction: column; gap: 8px; }
             .info-row { flex-direction: column; align-items: flex-start; gap: 4px; }
             table { font-size: 0.8rem; }
             th, td { padding: 8px 10px; white-space: nowrap; }
             .btn-sm { padding: 4px 10px; font-size: 0.75rem; }
             .security-note { font-size: 0.8rem; padding: 10px 12px; }
+            .add-user-grid { grid-template-columns: 1fr; }
+            .add-user-actions { grid-template-columns: 1fr 1fr; }
+            .toc { gap: 6px; }
+            .toc a { font-size: 0.75rem; padding: 5px 10px; }
         }
     </style>
 </head>
@@ -260,6 +276,7 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
             <a href="/admin/settings.php" class="active">设置</a>
             <a href="/admin/review.php">审核</a>
             <a href="/admin/logs.php">记录</a>
+            <a href="/scheduled.php">定时</a>
             <a href="/" target="_blank">前台</a>
         </div>
         <div class="nav-right">
@@ -275,7 +292,24 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
             <div class="message <?= $messageType ?>"><?= htmlspecialchars($message) ?></div>
         <?php endif; ?>
 
-        <!-- 我的 API Key -->
+        <!-- 目录导航 -->
+        <div class="toc">
+            <a href="#api-key">🔑 API Key</a>
+            <a href="#password">🔒 修改密码</a>
+            <?php if ($isAdmin): ?>
+            <a href="#site">🏠 站点</a>
+            <a href="#footer">📎 页脚</a>
+            <a href="#verify-mail">📬 验证码</a>
+            <a href="#banned-words">🚫 违禁词</a>
+            <a href="#cron">⏰ Cron</a>
+            <a href="#users">👥 用户管理</a>
+            <a href="#system">ℹ️ 系统信息</a>
+            <?php endif; ?>
+        </div>
+
+        <!-- ====== 个人设置 ====== -->
+
+        <!-- 1. 我的 API Key -->
         <div class="panel" id="api-key">
             <h3>🔑 我的 API Key</h3>
             <div class="security-note">
@@ -286,6 +320,7 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
                 <span class="badge <?= $hasKey ? 'active' : 'disabled' ?>"><?= $hasKey ? '已配置' : '未配置' ?></span>
             </div>
             <form method="POST">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="api_save">
                 <div class="form-group">
                     <label><?= $hasKey ? '更换 API Key' : '设置 API Key' ?></label>
@@ -300,10 +335,11 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
             </form>
         </div>
 
-        <!-- 修改密码 -->
+        <!-- 2. 修改密码 -->
         <div class="panel" id="password">
             <h3>🔒 修改密码</h3>
             <form method="POST">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="password">
                 <div class="form-group"><label>当前密码</label><input type="password" name="old_password" class="form-control" required></div>
                 <div class="form-group"><label>新密码</label><input type="password" name="new_password" class="form-control" required minlength="6"><div class="hint">至少 6 个字符</div></div>
@@ -314,37 +350,44 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
 
         <?php if ($isAdmin): ?>
 
-        <!-- 站点设置 -->
+        <!-- ====== 站点配置 ====== -->
+
+        <!-- 3. 站点设置 -->
         <div class="panel" id="site">
             <h3>🏠 站点设置</h3>
             <form method="POST">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="site">
                 <div class="form-group"><label>站点名称</label><input type="text" name="site_name" class="form-control" value="<?= htmlspecialchars($siteName) ?>"></div>
                 <button type="submit" class="btn">保存</button>
             </form>
         </div>
 
-        <!-- 自定义底部 -->
+        <!-- 4. 自定义底部 -->
         <div class="panel" id="footer">
             <h3>📎 自定义底部显示</h3>
             <form method="POST">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="footer">
                 <div class="form-group">
                     <label>底部 HTML 内容</label>
-                    <textarea name="footer_html" class="form-control" rows="6" placeholder="支持 HTML 代码，留空则不显示"><?= htmlspecialchars(getSetting('footer_html', '')) ?></textarea>
-                    <small class="form-hint">支持 HTML 标签（a, img, div, span 等），留空则页面底部不显示任何额外内容</small>
+                    <textarea name="footer_html" class="form-control" rows="4" placeholder="支持 HTML 代码，留空则不显示"><?= htmlspecialchars(getSetting('footer_html', '')) ?></textarea>
+                    <div class="hint">支持 HTML 标签（a, img, div, span 等），留空则页面底部不显示任何额外内容</div>
                 </div>
                 <button type="submit" class="btn">保存</button>
             </form>
         </div>
 
-        <!-- 验证码邮件配置 -->
+        <!-- ====== 邮件与安全 ====== -->
+
+        <!-- 5. 验证码邮件配置 -->
         <div class="panel" id="verify-mail">
             <h3>📬 验证码邮件配置</h3>
             <div class="security-note">
                 配置后用户可通过邮箱验证码注册。需要一个 Resend API Key 和已验证的发件域名。
             </div>
             <form method="POST">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="verify_mail">
                 <div class="form-group">
                     <label class="checkbox-label">
@@ -358,10 +401,8 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
                 </div>
                 <div class="form-group">
                     <label>发件邮箱</label>
-                    <input type="text" name="verify_from_email" class="form-control"
-                           value="<?= htmlspecialchars($verifyCfg['from_email'] ?? '') ?>"
-                           placeholder="mail@eley.top">
-                    <div class="hint">完整邮箱地址，如 mail@eley.top、hi@eley.top，需在 Resend 中验证该域名。避免使用 noreply@ 前缀，容易被拦截</div>
+                    <input type="text" name="verify_from_email" class="form-control" value="<?= htmlspecialchars($verifyCfg['from_email'] ?? '') ?>" placeholder="mail@eley.top">
+                    <div class="hint">完整邮箱地址，需在 Resend 中验证该域名。避免使用 noreply@ 前缀</div>
                 </div>
                 <div class="form-group">
                     <label>发件人名称</label>
@@ -371,18 +412,66 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
             </form>
         </div>
 
-        <!-- 用户管理 -->
+        <!-- 6. 违禁词检测 -->
+        <div class="panel" id="banned-words">
+            <h3>🚫 违禁词检测</h3>
+            <div class="security-note">
+                配置违禁词后，发送邮件时会自动检测主题和内容。包含违禁词的邮件将被拦截并记录，管理员可在仪表盘查看。
+            </div>
+            <form method="POST">
+                <?= csrfField() ?>
+                <input type="hidden" name="action" value="banned_words">
+                <div class="form-group">
+                    <label>违禁词列表</label>
+                    <textarea name="banned_words" class="form-control" rows="4" placeholder="每行一个词，或用逗号分隔&#10;例如：赌博、代开发票、刷单"><?= htmlspecialchars(getSetting('banned_words', '')) ?></textarea>
+                    <div class="hint">支持逗号或换行分隔，不区分大小写</div>
+                </div>
+                <div class="info-row" style="margin-bottom:16px;">
+                    <span class="label">当前违禁词数量</span>
+                    <span class="value"><?= count(getBannedWords()) ?> 个</span>
+                </div>
+                <button type="submit" class="btn">保存</button>
+            </form>
+        </div>
+
+        <!-- 7. 定时邮件 Cron -->
+        <div class="panel" id="cron">
+            <h3>⏰ 定时邮件 (Cron)</h3>
+            <div class="security-note">
+                定时邮件功能需要 cron 脚本定期运行。配置方式：<br>
+                <code style="background:#e0f2fe;padding:2px 6px;border-radius:4px;">* * * * * php /path/to/cron.php</code><br>
+                或通过 Web 调用：<code style="background:#e0f2fe;padding:2px 6px;border-radius:4px;">https://your-domain.com/cron.php?token=YOUR_TOKEN</code>
+            </div>
+            <form method="POST">
+                <?= csrfField() ?>
+                <input type="hidden" name="action" value="cron_settings">
+                <div class="form-group">
+                    <label>Cron 访问 Token</label>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <input type="text" name="cron_token" class="form-control" value="<?= htmlspecialchars(getSetting('cron_token', '')) ?>" placeholder="留空则禁用 Web Cron 访问" style="flex:1;">
+                        <button type="button" class="btn btn-sm btn-outline" onclick="this.form.cron_token.value=Array.from({length:32},()=>Math.random().toString(36)[2]).join('')">🎲 生成</button>
+                    </div>
+                    <div class="hint">设置 Token 后可通过 Web 定时调用 cron.php。留空则仅允许 CLI 方式调用。</div>
+                </div>
+                <button type="submit" class="btn">保存</button>
+            </form>
+        </div>
+
+        <!-- ====== 用户管理 ====== -->
+
+        <!-- 8. 用户管理 -->
         <div class="panel" id="users">
             <h3>👥 用户管理</h3>
 
             <!-- 添加用户 -->
             <form method="POST" style="margin-bottom:20px;padding-bottom:20px;border-bottom:1px solid #f1f5f9;">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="add_user">
-                <div class="input-row" style="margin-bottom:12px;">
+                <div class="add-user-grid">
                     <div class="form-group"><label>用户名</label><input type="text" name="new_username" class="form-control" placeholder="用户名" required minlength="3"></div>
                     <div class="form-group"><label>邮箱（可选）</label><input type="email" name="new_email" class="form-control" placeholder="user@example.com"></div>
                 </div>
-                <div class="input-row">
+                <div class="add-user-actions">
                     <div class="form-group"><label>密码</label><input type="password" name="new_password" class="form-control" placeholder="至少 6 位" required minlength="6"></div>
                     <div class="form-group"><label>角色</label>
                         <select name="new_role" class="form-control">
@@ -390,7 +479,7 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
                             <option value="admin">管理员</option>
                         </select>
                     </div>
-                    <div style="padding-bottom:16px;"><button type="submit" class="btn">➕ 添加</button></div>
+                    <button type="submit" class="btn" style="margin-bottom:0;">➕ 添加</button>
                 </div>
             </form>
 
@@ -408,20 +497,17 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
                         <td><span class="badge <?= $u['enabled'] ? 'active' : 'disabled' ?>"><?= $u['enabled'] ? '正常' : '禁用' ?></span></td>
                         <td>
                             <?php if ((int)$u['id'] !== $userId): ?>
-                                <!-- 切换状态 -->
                                 <form class="inline-form" method="POST" style="display:inline">
                                     <input type="hidden" name="action" value="toggle_user">
                                     <input type="hidden" name="uid" value="<?= $u['id'] ?>">
                                     <button type="submit" class="btn btn-sm btn-outline"><?= $u['enabled'] ? '禁用' : '启用' ?></button>
                                 </form>
-                                <!-- 重置密码 -->
                                 <form class="inline-form" method="POST" style="display:inline" onsubmit="return confirm('重置密码？')">
                                     <input type="hidden" name="action" value="reset_user_pwd">
                                     <input type="hidden" name="uid" value="<?= $u['id'] ?>">
-                                    <input type="hidden" name="reset_password" value="123456">
+                                    <input type="hidden" name="reset_password" value="<?= $randomPwd = generateRandomPassword() ?>">
                                     <button type="submit" class="btn btn-sm btn-outline">重置密码</button>
                                 </form>
-                                <!-- 删除 -->
                                 <form class="inline-form" method="POST" style="display:inline" onsubmit="return confirm('确定删除用户 <?= htmlspecialchars($u['username']) ?>？')">
                                     <input type="hidden" name="action" value="delete_user">
                                     <input type="hidden" name="uid" value="<?= $u['id'] ?>">
@@ -437,29 +523,10 @@ $verifyCfg = $isAdmin ? getMailConfig() : [];
             </table>
         </div>
 
-        <!-- 违禁词配置 -->
-        <div class="panel" id="banned-words">
-            <h3>🚫 违禁词检测</h3>
-            <div class="security-note">
-                配置违禁词后，发送邮件时会自动检测主题和内容。包含违禁词的邮件将被拦截并记录，管理员可在仪表盘查看。
-            </div>
-            <form method="POST">
-                <input type="hidden" name="action" value="banned_words">
-                <div class="form-group">
-                    <label>违禁词列表</label>
-                    <textarea name="banned_words" class="form-control" rows="5" placeholder="每行一个词，或用逗号分隔&#10;例如：&#10;赌博&#10;代开发票&#10;刷单"><?= htmlspecialchars(getSetting('banned_words', '')) ?></textarea>
-                    <div class="hint">支持逗号或换行分隔，不区分大小写</div>
-                </div>
-                <div class="info-row" style="margin-bottom:16px;">
-                    <span class="label">当前违禁词数量</span>
-                    <span class="value"><?= count(getBannedWords()) ?> 个</span>
-                </div>
-                <button type="submit" class="btn">保存</button>
-            </form>
-        </div>
+        <!-- ====== 系统 ====== -->
 
-        <!-- 系统信息 -->
-        <div class="panel">
+        <!-- 9. 系统信息 -->
+        <div class="panel" id="system">
             <h3>ℹ️ 系统信息</h3>
             <div class="info-row"><span class="label">PHP 版本</span><span class="value"><?= PHP_VERSION ?></span></div>
             <div class="info-row"><span class="label">安装时间</span><span class="value"><?= getSetting('installed_at', '-') ?></span></div>

@@ -15,6 +15,7 @@ $siteName = getSetting('site_name', '邮件系统');
 
 // 处理审核操作
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireCsrf(); // CSRF 验证
     $logId = (int)($_POST['log_id'] ?? 0);
     $action = $_POST['review_action'] ?? '';
     if ($logId && in_array($action, ['approve', 'block'])) {
@@ -60,7 +61,11 @@ $blockedCount = $db->query("SELECT COUNT(*) FROM email_logs WHERE flagged = 1 AN
 
 // 查询
 $where = 'l.flagged = 1';
-if ($filter !== 'all') $where .= " AND l.flag_status = '$filter'";
+$allowedFilters = ['pending', 'all', 'approved', 'blocked'];
+if ($filter !== 'all' && in_array($filter, $allowedFilters)) {
+    $filterStmt = $filter; // 已通过白名单校验
+    $where .= ' AND l.flag_status = ' . $db->quote($filterStmt);
+}
 $logs = $db->query("
     SELECT l.*, a.username
     FROM email_logs l
@@ -224,11 +229,13 @@ $logs = $db->query("
                     <form method="POST" style="display:inline;">
                         <input type="hidden" name="log_id" value="<?= $log['id'] ?>">
                         <input type="hidden" name="review_action" value="approve">
+                        <?= csrfField() ?>
                         <button type="submit" class="btn btn-approve">✅ 放行（正常邮件）</button>
                     </form>
                     <form method="POST" style="display:inline;">
                         <input type="hidden" name="log_id" value="<?= $log['id'] ?>">
                         <input type="hidden" name="review_action" value="block">
+                        <?= csrfField() ?>
                         <button type="submit" class="btn btn-block">🚫 拦截（确认违禁）</button>
                     </form>
                 </div>
